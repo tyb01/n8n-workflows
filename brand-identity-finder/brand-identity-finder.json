@@ -1,0 +1,901 @@
+{
+  "name": "Brand Identity Finder",
+  "nodes": [
+    {
+      "id": "a1b2c3d4-0001-4abc-8def-000000000001",
+      "name": "Brand Brief Form",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2,
+      "position": [240, 460],
+      "webhookId": "brand-identity-finder-form",
+      "parameters": {
+        "formTitle": "Brand Identity Finder",
+        "formDescription": "Discover available domain names and matching social handles for your brand",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Industry / Niche",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "e.g. SaaS, Health & Wellness, E-commerce"
+            },
+            {
+              "fieldLabel": "Brand Description",
+              "fieldType": "textarea",
+              "requiredField": true,
+              "placeholder": "Describe your brand vision, unique value proposition, and what makes it special"
+            },
+            {
+              "fieldLabel": "Seed Keywords (optional)",
+              "fieldType": "text",
+              "requiredField": false,
+              "placeholder": "Comma-separated hint words, e.g. swift, build, launch"
+            },
+            {
+              "fieldLabel": "Brand Tone",
+              "fieldType": "dropdown",
+              "requiredField": true,
+              "fieldOptions": {
+                "values": [
+                  { "option": "Professional" },
+                  { "option": "Playful & Fun" },
+                  { "option": "Minimal & Clean" },
+                  { "option": "Bold & Energetic" },
+                  { "option": "Technical & Precise" },
+                  { "option": "Friendly & Approachable" }
+                ]
+              }
+            },
+            {
+              "fieldLabel": "Target Audience",
+              "fieldType": "text",
+              "requiredField": true,
+              "placeholder": "e.g. Millennials, B2B SaaS companies, new parents"
+            },
+            {
+              "fieldLabel": "Target Results Count",
+              "fieldType": "number",
+              "requiredField": false,
+              "placeholder": "20"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0002-4abc-8def-000000000002",
+      "name": "Set Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [500, 460],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            { "id": "cfg-01", "name": "industry",         "value": "={{ $json['Industry / Niche'] }}",          "type": "string" },
+            { "id": "cfg-02", "name": "description",      "value": "={{ $json['Brand Description'] }}",          "type": "string" },
+            { "id": "cfg-03", "name": "seedKeywords",     "value": "={{ $json['Seed Keywords (optional)'] || '' }}", "type": "string" },
+            { "id": "cfg-04", "name": "tone",             "value": "={{ $json['Brand Tone'] }}",                 "type": "string" },
+            { "id": "cfg-05", "name": "targetAudience",   "value": "={{ $json['Target Audience'] }}",            "type": "string" },
+            { "id": "cfg-06", "name": "targetCount",      "value": "={{ parseInt($json['Target Results Count']) || 20 }}", "type": "number" },
+            { "id": "cfg-07", "name": "scoreThreshold",   "value": 60,                                           "type": "number" },
+            { "id": "cfg-08", "name": "openRouterApiKey", "value": "={{ $vars.OPENROUTER_API_KEY || 'REPLACE_WITH_YOUR_OPENROUTER_KEY' }}", "type": "string" },
+            { "id": "cfg-09", "name": "domScanApiKey",    "value": "={{ $vars.DOMSCAN_API_KEY || 'REPLACE_WITH_YOUR_DOMSCAN_KEY' }}", "type": "string" },
+            { "id": "cfg-10", "name": "whoisFreaksApiKey","value": "={{ $vars.WHOISFREAKS_API_KEY || 'REPLACE_WITH_YOUR_WHOISFREAKS_KEY' }}", "type": "string" },
+            { "id": "cfg-11", "name": "reportEmail",      "value": "={{ $vars.REPORT_EMAIL || 'you@example.com' }}", "type": "string" },
+            { "id": "cfg-12", "name": "sheetsId",         "value": "={{ $vars.GOOGLE_SHEETS_ID || 'YOUR_GOOGLE_SHEETS_ID' }}", "type": "string" }
+          ]
+        },
+        "options": {}
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0003-4abc-8def-000000000003",
+      "name": "Clear Run State",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [760, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Reset accumulated state from any previous run of this workflow\nconst sd = $getWorkflowStaticData('global');\nsd.allDomains = [];\nsd.domainResults = [];\nreturn items;"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0004-4abc-8def-000000000004",
+      "name": "Build Keywords Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1020, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const c = items[0].json;\nconst seedLine = c.seedKeywords ? `\\nOptional seed words to weave in: ${c.seedKeywords}` : '';\nconst prompt = `You are a brand naming expert. Your job is to extract raw keyword ingredients from a brand brief — NOT to suggest finished brand names.\\n\\nBrand Brief:\\n- Industry: ${c.industry}\\n- Description: ${c.description}\\n- Tone: ${c.tone}\\n- Target Audience: ${c.targetAudience}${seedLine}\\n\\nGenerate exactly 3 keyword sets, each with a distinctly different creative angle:\\n1. Literal/Descriptive — words that directly name what the product/service does\\n2. Abstract/Emotional — evocative metaphors, feelings, aspirational concepts\\n3. Compound/Hybrid — portmanteau ingredients, power prefixes (pro/go/get/hub/ai/up), or creative suffixes\\n\\nRules:\\n- Each word: 3–8 characters, lowercase, no spaces, no hyphens\\n- 5 words per set\\n- Sets must be meaningfully different from each other\\n- Return ONLY the JSON, no markdown\\n\\nJSON format:\\n{\\\"keyword_sets\\\":[{\\\"id\\\":1,\\\"approach\\\":\\\"literal\\\",\\\"keywords\\\":[\\\"word1\\\",\\\"word2\\\",\\\"word3\\\",\\\"word4\\\",\\\"word5\\\"]},{\\\"id\\\":2,\\\"approach\\\":\\\"abstract\\\",\\\"keywords\\\":[\\\"word1\\\",\\\"word2\\\",\\\"word3\\\",\\\"word4\\\",\\\"word5\\\"]},{\\\"id\\\":3,\\\"approach\\\":\\\"compound\\\",\\\"keywords\\\":[\\\"word1\\\",\\\"word2\\\",\\\"word3\\\",\\\"word4\\\",\\\"word5\\\"]}]}`;\n\nconst requestBody = {\n  model: 'openai/gpt-4o-mini',\n  messages: [\n    { role: 'system', content: 'You are a brand naming expert. Respond with valid JSON only, no markdown code fences.' },\n    { role: 'user', content: prompt }\n  ],\n  temperature: 0.85,\n  response_format: { type: 'json_object' }\n};\n\nreturn [{ json: { ...c, requestBody } }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0005-4abc-8def-000000000005",
+      "name": "LLM - Extract Keywords",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1280, 460],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $json.openRouterApiKey }}" },
+            { "name": "HTTP-Referer", "value": "https://brand-identity-finder.n8n" },
+            { "name": "X-Title", "value": "Brand Identity Finder" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {}
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0006-4abc-8def-000000000006",
+      "name": "Parse Keywords Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1540, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const response = $input.first().json;\nconst config = $('Set Config').first().json;\n\nlet sets = [];\ntry {\n  const content = response.choices[0].message.content;\n  const parsed = JSON.parse(content);\n  sets = parsed.keyword_sets || [];\n} catch (e) {\n  // Graceful fallback\n  sets = [{ id: 1, approach: 'fallback', keywords: ['brand', 'pro', 'hub', 'go', 'app'] }];\n}\n\n// Attach full config to every keyword set so downstream nodes can access it\nreturn sets.map(s => ({ json: { ...s, config } }));"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0007-4abc-8def-000000000007",
+      "name": "Split Keyword Sets",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [1800, 460],
+      "parameters": {
+        "batchSize": 1,
+        "options": { "reset": false }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0008-4abc-8def-000000000008",
+      "name": "Build API Query",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2060, 340],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const item = $input.first().json;\nconst keywords = (item.keywords || []).join(',');\nreturn [{ json: {\n  ...item,\n  keywordsString: keywords,\n  keywordsPlus: (item.keywords || []).join('+')\n} }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0009-4abc-8def-000000000009",
+      "name": "DomScan Suggest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [2320, 240],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.domscan.io/v1/suggest",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "=Bearer {{ $('Set Config').first().json.domScanApiKey }}" }
+          ]
+        },
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "keywords", "value": "={{ $json.keywordsString }}" },
+            { "name": "available", "value": "1" },
+            { "name": "limit", "value": "30" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0010-4abc-8def-000000000010",
+      "name": "WhoisFreaks Suggest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [2320, 440],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.whoisfreaks.com/v1.0/domain/availability",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "apiKey",  "value": "={{ $('Set Config').first().json.whoisFreaksApiKey }}" },
+            { "name": "domain",  "value": "={{ $('Build API Query').first().json.keywordsPlus }}" },
+            { "name": "sug",     "value": "true" },
+            { "name": "format",  "value": "json" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0011-4abc-8def-000000000011",
+      "name": "Merge Domain APIs",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [2580, 340],
+      "parameters": {
+        "mode": "append"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0012-4abc-8def-000000000012",
+      "name": "Store Domains from Batch",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2840, 340],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nif (!sd.allDomains) sd.allDomains = [];\n\nconst allItems = $input.all();\nlet newCount = 0;\n\nfor (const item of allItems) {\n  const d = item.json;\n\n  // DomScan response format\n  if (d.suggestions && Array.isArray(d.suggestions)) {\n    for (const s of d.suggestions) {\n      if (s.domain) {\n        sd.allDomains.push({ domain: s.domain, available: s.available !== false, source: 'domscan', tld: s.domain.split('.').pop() });\n        newCount++;\n      }\n    }\n  }\n\n  // WhoisFreaks response format\n  if (d.domainSuggestions && Array.isArray(d.domainSuggestions)) {\n    for (const s of d.domainSuggestions) {\n      if (s.domain) {\n        const avail = ['available','inactive'].includes((s.availability || s.status || '').toLowerCase());\n        sd.allDomains.push({ domain: s.domain, available: avail, source: 'whoisfreaks', tld: s.domain.split('.').pop() });\n        newCount++;\n      }\n    }\n  }\n\n  // Flat array format (some APIs return top-level array)\n  if (d.domains && Array.isArray(d.domains)) {\n    for (const entry of d.domains) {\n      const domainStr = typeof entry === 'string' ? entry : entry.domain;\n      if (domainStr) {\n        sd.allDomains.push({ domain: domainStr, available: true, source: 'api', tld: domainStr.split('.').pop() });\n        newCount++;\n      }\n    }\n  }\n}\n\nreturn [{ json: { batchStored: newCount, runningTotal: sd.allDomains.length } }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0013-4abc-8def-000000000013",
+      "name": "Collect All Domains",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2840, 580],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nconst domains = (sd.allDomains || []).filter(d => d.available !== false);\n\nif (domains.length === 0) {\n  // Return a sentinel so the workflow completes gracefully\n  return [{ json: { domain: '__NO_DOMAINS__', available: false, tld: '', source: '', username: '' } }];\n}\n\nreturn domains.map(d => ({ json: d }));"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0014-4abc-8def-000000000014",
+      "name": "Deduplicate Domains",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3100, 580],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const seen = new Set();\nconst unique = [];\nfor (const item of $input.all()) {\n  const key = (item.json.domain || '').toLowerCase();\n  if (key && key !== '__no_domains__' && !seen.has(key)) {\n    seen.add(key);\n    unique.push(item);\n  }\n}\nreturn unique.length > 0 ? unique : [{ json: { domain: '__NONE__', tld: '', source: '' } }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0015-4abc-8def-000000000015",
+      "name": "Split Domain Items",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [3360, 580],
+      "parameters": {
+        "batchSize": 1,
+        "options": { "reset": false }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0016-4abc-8def-000000000016",
+      "name": "Extract Social Username",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3620, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const d = $input.first().json;\n// Strip TLD, lowercase, remove non-alphanumeric\nconst base = (d.domain || '').split('.')[0];\nconst username = base.toLowerCase().replace(/[^a-z0-9]/g, '');\nreturn [{ json: { ...d, username } }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0017-4abc-8def-000000000017",
+      "name": "Check Instagram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [3880, 340],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://www.instagram.com/' + $json.username + '/' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36" },
+            { "name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8" },
+            { "name": "Accept-Language", "value": "en-US,en;q=0.5" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 3
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0018-4abc-8def-000000000018",
+      "name": "Wait After Instagram",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [4140, 340],
+      "webhookId": "wait-ig",
+      "parameters": {
+        "resume": "timeInterval",
+        "unit": "seconds",
+        "amount": 1
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0019-4abc-8def-000000000019",
+      "name": "Check Twitter X",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [4400, 340],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://x.com/' + $('Extract Social Username').first().json.username }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36" },
+            { "name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0020-4abc-8def-000000000020",
+      "name": "Wait After Twitter",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [4660, 340],
+      "webhookId": "wait-tw",
+      "parameters": {
+        "resume": "timeInterval",
+        "unit": "seconds",
+        "amount": 1
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0021-4abc-8def-000000000021",
+      "name": "Check TikTok",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [4920, 340],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://www.tiktok.com/@' + $('Extract Social Username').first().json.username }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36" },
+            { "name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0022-4abc-8def-000000000022",
+      "name": "Wait After TikTok",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [5180, 340],
+      "webhookId": "wait-tt",
+      "parameters": {
+        "resume": "timeInterval",
+        "unit": "seconds",
+        "amount": 1
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0023-4abc-8def-000000000023",
+      "name": "Check YouTube",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [5440, 340],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://www.youtube.com/@' + $('Extract Social Username').first().json.username }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36" },
+            { "name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": true,
+              "maxRedirects": 3
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0024-4abc-8def-000000000024",
+      "name": "Wait After YouTube",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [5700, 340],
+      "webhookId": "wait-yt",
+      "parameters": {
+        "resume": "timeInterval",
+        "unit": "seconds",
+        "amount": 1
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0025-4abc-8def-000000000025",
+      "name": "Check LinkedIn",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [5960, 340],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://www.linkedin.com/in/' + $('Extract Social Username').first().json.username + '/' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36" },
+            { "name": "Accept", "value": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0026-4abc-8def-000000000026",
+      "name": "Wait After LinkedIn",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [6220, 340],
+      "webhookId": "wait-li",
+      "parameters": {
+        "resume": "timeInterval",
+        "unit": "seconds",
+        "amount": 1
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0027-4abc-8def-000000000027",
+      "name": "Check Reddit",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [6480, 340],
+      "continueOnFail": true,
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'https://www.reddit.com/user/' + $('Extract Social Username').first().json.username + '/about.json' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "User-Agent", "value": "n8n-brand-identity-finder/1.0 (social-availability-check)" },
+            { "name": "Accept", "value": "application/json" }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0028-4abc-8def-000000000028",
+      "name": "Aggregate Social Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [6740, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Helper: classify HTTP status code\nconst classify = (nodeName) => {\n  try {\n    const r = $(nodeName).first().json;\n    const code = r.statusCode || r.status || 0;\n    if (code === 404 || code === 410)            return 'available';\n    if (code === 200)                            return 'taken';\n    if (code === 301 || code === 302 || code === 303) return 'taken';\n    if (code === 429)                            return 'rate_limited';\n    if (code === 0)                              return 'error';\n    return 'unknown';\n  } catch (e) {\n    return 'unknown';\n  }\n};\n\nconst domainInfo = $('Extract Social Username').first().json;\n\nconst socialChecks = {\n  instagram: classify('Check Instagram'),\n  twitter:   classify('Check Twitter X'),\n  tiktok:    classify('Check TikTok'),\n  youtube:   classify('Check YouTube'),\n  linkedin:  classify('Check LinkedIn'),\n  reddit:    classify('Check Reddit')\n};\n\nconst availableCount = Object.values(socialChecks).filter(s => s === 'available').length;\n\nreturn [{ json: {\n  domain:              domainInfo.domain,\n  username:            domainInfo.username,\n  tld:                 domainInfo.tld,\n  source:              domainInfo.source,\n  socialChecks,\n  availableSocialCount: availableCount\n} }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0029-4abc-8def-000000000029",
+      "name": "Store Domain Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [7000, 460],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nif (!sd.domainResults) sd.domainResults = [];\nconst result = $input.first().json;\nif (result.domain && !['__NONE__','__NO_DOMAINS__'].includes(result.domain)) {\n  sd.domainResults.push(result);\n}\nreturn [{ json: { stored: sd.domainResults.length } }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0030-4abc-8def-000000000030",
+      "name": "Collect All Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [7000, 680],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const sd = $getWorkflowStaticData('global');\nconst results = sd.domainResults || [];\nif (results.length === 0) {\n  throw new Error('No domain results collected. Verify API credentials and try again.');\n}\nreturn results.map(r => ({ json: r }));"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0031-4abc-8def-000000000031",
+      "name": "Build Scoring Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [7260, 680],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allItems = $input.all();\nconst config = $('Set Config').first().json;\nconst candidates = allItems.map(i => i.json);\n\nconst candidateList = candidates.map((c, i) => {\n  const social = c.socialChecks || {};\n  const available = Object.entries(social).filter(([,v]) => v === 'available').map(([k]) => k);\n  const taken    = Object.entries(social).filter(([,v]) => v === 'taken').map(([k]) => k);\n  return `${i + 1}. Domain: ${c.domain} | Available platforms: [${available.join(', ') || 'none'}] | Taken: [${taken.join(', ') || 'none'}]`;\n}).join('\\n');\n\nconst body = {\n  model: 'openai/gpt-4o-mini',\n  messages: [\n    {\n      role: 'system',\n      content: 'You are a brand identity expert. Score brand name candidates objectively. Respond with valid JSON only.'\n    },\n    {\n      role: 'user',\n      content: `Brand Brief:\\n- Industry: ${config.industry}\\n- Description: ${config.description}\\n- Tone: ${config.tone}\\n- Target Audience: ${config.targetAudience}\\n\\nScore threshold: ${config.scoreThreshold}/100\\n\\nCandidates:\\n${candidateList}\\n\\nScoring rubric (0–100 total):\\n- .com available = +25 pts; other premium TLD (.io/.co/.app) = +15 pts; other = +5 pts\\n- Brand-industry fit = 0–30 pts\\n- Memorability (short, easy to spell/pronounce) = 0–25 pts\\n- Social consistency (5 pts per available platform, up to 20 pts)\\n\\nReturn JSON:\\n{\"scores\":[{\"index\":1,\"domain\":\"example.com\",\"score\":78,\"reasoning\":\"one short sentence\",\"pass\":true}]}`\n    }\n  ],\n  temperature: 0.2,\n  response_format: { type: 'json_object' }\n};\n\nreturn [{ json: { candidates, requestBody: body, config } }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0032-4abc-8def-000000000032",
+      "name": "LLM Score Candidates",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [7520, 680],
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "={{ 'Bearer ' + $('Set Config').first().json.openRouterApiKey }}" },
+            { "name": "HTTP-Referer", "value": "https://brand-identity-finder.n8n" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify($json.requestBody) }}",
+        "options": {}
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0033-4abc-8def-000000000033",
+      "name": "Parse and Filter Scores",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [7780, 680],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const scoreResponse = $input.first().json;\nconst prevData = $('Build Scoring Request').first().json;\nconst candidates = prevData.candidates || [];\nconst config = prevData.config || $('Set Config').first().json;\nconst threshold = config.scoreThreshold || 60;\n\nlet scores = [];\ntry {\n  const content = scoreResponse.choices[0].message.content;\n  const parsed = JSON.parse(content);\n  scores = parsed.scores || [];\n} catch (e) {\n  // Fallback: assign default scores\n  scores = candidates.map((c, i) => ({\n    index: i + 1, domain: c.domain, score: 50,\n    reasoning: 'Auto-scored (LLM parsing failed)',\n    pass: 50 >= threshold\n  }));\n}\n\nconst approved = scores\n  .filter(s => (s.score >= threshold) || s.pass === true)\n  .map(s => {\n    const candidate = candidates[s.index - 1] ||\n                      candidates.find(c => c.domain === s.domain) || {};\n    return { ...candidate, score: s.score, reasoning: s.reasoning };\n  })\n  .filter(s => s.domain);\n\nif (approved.length === 0) {\n  return [{ json: { _noApproved: true, message: 'No candidates met the score threshold.' } }];\n}\nreturn approved.map(a => ({ json: a }));"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0034-4abc-8def-000000000034",
+      "name": "Sort and Limit Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [8040, 680],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allItems = $input.all();\nconst config = $('Set Config').first().json;\nconst targetCount = config.targetCount || 20;\n\nconst valid = allItems\n  .map(i => i.json)\n  .filter(d => !d._noApproved && d.domain);\n\nconst sorted = valid.sort((a, b) => (b.score || 0) - (a.score || 0));\nconst limited = sorted.slice(0, targetCount);\n\nif (limited.length === 0) {\n  return [{ json: { _noResults: true, message: 'No approved results found. Lower the score threshold or add more descriptive brand keywords.' } }];\n}\n\nreturn limited.map(d => ({ json: d }));"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0035-4abc-8def-000000000035",
+      "name": "Prepare Sheets Rows",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [8300, 680],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allItems = $input.all();\nconst now = new Date().toISOString().replace('T', ' ').substring(0, 19);\n\nreturn allItems\n  .filter(i => !i.json._noResults)\n  .map(item => {\n    const d = item.json;\n    const s = d.socialChecks || {};\n    return { json: {\n      'Timestamp':              now,\n      'Domain':                 d.domain || '',\n      'TLD':                    (d.tld || '').toUpperCase(),\n      'Username':               d.username || '',\n      'Score':                  d.score || 0,\n      'Instagram':              s.instagram || 'unknown',\n      'Twitter / X':            s.twitter   || 'unknown',\n      'TikTok':                 s.tiktok    || 'unknown',\n      'YouTube':                s.youtube   || 'unknown',\n      'LinkedIn':               s.linkedin  || 'unknown',\n      'Reddit':                 s.reddit    || 'unknown',\n      'Available Social Count': d.availableSocialCount || 0,\n      'Reasoning':              d.reasoning || '',\n      'Source API':             d.source    || ''\n    }};\n  });"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0036-4abc-8def-000000000036",
+      "name": "Google Sheets Export",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [8560, 680],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Google Sheets Account"
+        }
+      },
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $('Set Config').first().json.sheetsId }}"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Brand Discovery Results"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "matchingColumns": []
+        },
+        "options": {
+          "cellFormat": "USER_ENTERED",
+          "valueInputMode": "USER_ENTERED"
+        }
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0037-4abc-8def-000000000037",
+      "name": "Build Email HTML",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [8820, 680],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const allItems = $input.all();\nconst config = $('Set Config').first().json;\nconst results = allItems.map(i => i.json).filter(d => !d._noResults && d.domain);\nconst now = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });\n\nconst badge = (status) => {\n  if (status === 'available')    return '<span style=\"color:#16a34a;font-weight:700;\">✓ Free</span>';\n  if (status === 'taken')        return '<span style=\"color:#dc2626;\">✗ Taken</span>';\n  if (status === 'rate_limited') return '<span style=\"color:#d97706;\">⚠ Limited</span>';\n  return '<span style=\"color:#94a3b8;\">? Unknown</span>';\n};\n\nconst scoreColor = (s) => s >= 80 ? '#16a34a' : s >= 60 ? '#d97706' : '#dc2626';\n\nconst rows = results.map(d => {\n  const s = d.socialChecks || {};\n  return `<tr style=\"border-bottom:1px solid #e2e8f0;\">\n    <td style=\"padding:10px 14px;font-weight:600;color:#1e293b;\">${d.domain}</td>\n    <td style=\"padding:10px 14px;text-align:center;\"><span style=\"background:${scoreColor(d.score || 0)};color:#fff;border-radius:12px;padding:3px 10px;font-size:13px;font-weight:600;\">${d.score || 0}</span></td>\n    <td style=\"padding:10px 14px;text-align:center;font-size:12px;\">${badge(s.instagram)}</td>\n    <td style=\"padding:10px 14px;text-align:center;font-size:12px;\">${badge(s.twitter)}</td>\n    <td style=\"padding:10px 14px;text-align:center;font-size:12px;\">${badge(s.tiktok)}</td>\n    <td style=\"padding:10px 14px;text-align:center;font-size:12px;\">${badge(s.youtube)}</td>\n    <td style=\"padding:10px 14px;text-align:center;font-size:12px;\">${badge(s.linkedin)}</td>\n    <td style=\"padding:10px 14px;text-align:center;font-size:12px;\">${badge(s.reddit)}</td>\n    <td style=\"padding:10px 14px;font-size:12px;color:#64748b;max-width:200px;\">${(d.reasoning || '').substring(0, 120)}</td>\n  </tr>`;\n}).join('');\n\nconst html = `<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"UTF-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<style>\n  *{box-sizing:border-box;margin:0;padding:0;}\n  body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;background:#f1f5f9;padding:24px;}\n  .wrap{max-width:960px;margin:0 auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);}\n  .hdr{background:linear-gradient(135deg,#6366f1 0%,#8b5cf6 100%);color:#fff;padding:36px 44px;}\n  .hdr h1{font-size:28px;font-weight:700;letter-spacing:-0.5px;}\n  .hdr p{margin-top:8px;opacity:.85;font-size:14px;line-height:1.5;}\n  .body{padding:32px 44px;}\n  .stats{display:flex;gap:20px;margin-bottom:28px;}\n  .stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px 20px;flex:1;}\n  .stat-val{font-size:24px;font-weight:700;color:#6366f1;}\n  .stat-lbl{font-size:12px;color:#64748b;margin-top:4px;text-transform:uppercase;letter-spacing:0.4px;}\n  table{width:100%;border-collapse:collapse;font-size:13px;}\n  th{background:#f8fafc;padding:12px 14px;text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:#64748b;border-bottom:2px solid #e2e8f0;white-space:nowrap;}\n  tr:hover td{background:#fafbff;}\n  .ftr{background:#f8fafc;padding:20px 44px;font-size:12px;color:#94a3b8;border-top:1px solid #e2e8f0;text-align:center;}\n</style>\n</head>\n<body>\n<div class=\"wrap\">\n  <div class=\"hdr\">\n    <h1>🎯 Brand Identity Report</h1>\n    <p>Generated ${now}&nbsp;&nbsp;·&nbsp;&nbsp;Industry: <strong>${config.industry}</strong>&nbsp;&nbsp;·&nbsp;&nbsp;${results.length} approved results found</p>\n  </div>\n  <div class=\"body\">\n    <div class=\"stats\">\n      <div class=\"stat\"><div class=\"stat-val\">${results.length}</div><div class=\"stat-lbl\">Approved Candidates</div></div>\n      <div class=\"stat\"><div class=\"stat-val\">${results.filter(r => (r.socialChecks||{}).instagram === 'available').length}</div><div class=\"stat-lbl\">Instagram Free</div></div>\n      <div class=\"stat\"><div class=\"stat-val\">${results.filter(r => (r.socialChecks||{}).twitter === 'available').length}</div><div class=\"stat-lbl\">Twitter / X Free</div></div>\n      <div class=\"stat\"><div class=\"stat-val\">${results.filter(r => r.availableSocialCount >= 4).length}</div><div class=\"stat-lbl\">4+ Platforms Free</div></div>\n    </div>\n    <table>\n      <thead>\n        <tr>\n          <th>Domain</th><th>Score</th>\n          <th>Instagram</th><th>Twitter</th><th>TikTok</th>\n          <th>YouTube</th><th>LinkedIn</th><th>Reddit</th>\n          <th>Notes</th>\n        </tr>\n      </thead>\n      <tbody>${rows}</tbody>\n    </table>\n  </div>\n  <div class=\"ftr\">✓ Available &nbsp;|&nbsp; ✗ Taken &nbsp;|&nbsp; ? Status Unknown &nbsp;·&nbsp; Powered by Brand Identity Finder (n8n + OpenRouter)</div>\n</div>\n</body></html>`;\n\nreturn [{ json: { emailHtml: html, resultCount: results.length } }];"
+      }
+    },
+
+    {
+      "id": "a1b2c3d4-0038-4abc-8def-000000000038",
+      "name": "Send Email Report",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [9080, 680],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_CREDENTIAL_ID",
+          "name": "Gmail Account"
+        }
+      },
+      "parameters": {
+        "sendTo": "={{ $('Set Config').first().json.reportEmail }}",
+        "subject": "={{ '🎯 Brand Identity Report — ' + $('Set Config').first().json.industry + ' — ' + new Date().toLocaleDateString('en-US', {month:'short',day:'numeric',year:'numeric'}) }}",
+        "message": "={{ $json.emailHtml }}",
+        "options": {
+          "htmlBody": true,
+          "appendAttribution": false
+        }
+      }
+    }
+  ],
+
+  "connections": {
+    "Brand Brief Form": {
+      "main": [[ { "node": "Set Config", "type": "main", "index": 0 } ]]
+    },
+    "Set Config": {
+      "main": [[ { "node": "Clear Run State", "type": "main", "index": 0 } ]]
+    },
+    "Clear Run State": {
+      "main": [[ { "node": "Build Keywords Request", "type": "main", "index": 0 } ]]
+    },
+    "Build Keywords Request": {
+      "main": [[ { "node": "LLM - Extract Keywords", "type": "main", "index": 0 } ]]
+    },
+    "LLM - Extract Keywords": {
+      "main": [[ { "node": "Parse Keywords Response", "type": "main", "index": 0 } ]]
+    },
+    "Parse Keywords Response": {
+      "main": [[ { "node": "Split Keyword Sets", "type": "main", "index": 0 } ]]
+    },
+    "Split Keyword Sets": {
+      "main": [
+        [ { "node": "Build API Query",      "type": "main", "index": 0 } ],
+        [ { "node": "Collect All Domains",   "type": "main", "index": 0 } ]
+      ]
+    },
+    "Build API Query": {
+      "main": [
+        [
+          { "node": "DomScan Suggest",    "type": "main", "index": 0 },
+          { "node": "WhoisFreaks Suggest","type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "DomScan Suggest": {
+      "main": [[ { "node": "Merge Domain APIs", "type": "main", "index": 0 } ]]
+    },
+    "WhoisFreaks Suggest": {
+      "main": [[ { "node": "Merge Domain APIs", "type": "main", "index": 1 } ]]
+    },
+    "Merge Domain APIs": {
+      "main": [[ { "node": "Store Domains from Batch", "type": "main", "index": 0 } ]]
+    },
+    "Store Domains from Batch": {
+      "main": [[ { "node": "Split Keyword Sets", "type": "main", "index": 0 } ]]
+    },
+    "Collect All Domains": {
+      "main": [[ { "node": "Deduplicate Domains", "type": "main", "index": 0 } ]]
+    },
+    "Deduplicate Domains": {
+      "main": [[ { "node": "Split Domain Items", "type": "main", "index": 0 } ]]
+    },
+    "Split Domain Items": {
+      "main": [
+        [ { "node": "Extract Social Username", "type": "main", "index": 0 } ],
+        [ { "node": "Collect All Results",      "type": "main", "index": 0 } ]
+      ]
+    },
+    "Extract Social Username": {
+      "main": [[ { "node": "Check Instagram", "type": "main", "index": 0 } ]]
+    },
+    "Check Instagram": {
+      "main": [[ { "node": "Wait After Instagram", "type": "main", "index": 0 } ]]
+    },
+    "Wait After Instagram": {
+      "main": [[ { "node": "Check Twitter X", "type": "main", "index": 0 } ]]
+    },
+    "Check Twitter X": {
+      "main": [[ { "node": "Wait After Twitter", "type": "main", "index": 0 } ]]
+    },
+    "Wait After Twitter": {
+      "main": [[ { "node": "Check TikTok", "type": "main", "index": 0 } ]]
+    },
+    "Check TikTok": {
+      "main": [[ { "node": "Wait After TikTok", "type": "main", "index": 0 } ]]
+    },
+    "Wait After TikTok": {
+      "main": [[ { "node": "Check YouTube", "type": "main", "index": 0 } ]]
+    },
+    "Check YouTube": {
+      "main": [[ { "node": "Wait After YouTube", "type": "main", "index": 0 } ]]
+    },
+    "Wait After YouTube": {
+      "main": [[ { "node": "Check LinkedIn", "type": "main", "index": 0 } ]]
+    },
+    "Check LinkedIn": {
+      "main": [[ { "node": "Wait After LinkedIn", "type": "main", "index": 0 } ]]
+    },
+    "Wait After LinkedIn": {
+      "main": [[ { "node": "Check Reddit", "type": "main", "index": 0 } ]]
+    },
+    "Check Reddit": {
+      "main": [[ { "node": "Aggregate Social Results", "type": "main", "index": 0 } ]]
+    },
+    "Aggregate Social Results": {
+      "main": [[ { "node": "Store Domain Result", "type": "main", "index": 0 } ]]
+    },
+    "Store Domain Result": {
+      "main": [[ { "node": "Split Domain Items", "type": "main", "index": 0 } ]]
+    },
+    "Collect All Results": {
+      "main": [[ { "node": "Build Scoring Request", "type": "main", "index": 0 } ]]
+    },
+    "Build Scoring Request": {
+      "main": [[ { "node": "LLM Score Candidates", "type": "main", "index": 0 } ]]
+    },
+    "LLM Score Candidates": {
+      "main": [[ { "node": "Parse and Filter Scores", "type": "main", "index": 0 } ]]
+    },
+    "Parse and Filter Scores": {
+      "main": [[ { "node": "Sort and Limit Results", "type": "main", "index": 0 } ]]
+    },
+    "Sort and Limit Results": {
+      "main": [[ { "node": "Prepare Sheets Rows", "type": "main", "index": 0 } ]]
+    },
+    "Prepare Sheets Rows": {
+      "main": [[ { "node": "Google Sheets Export", "type": "main", "index": 0 } ]]
+    },
+    "Google Sheets Export": {
+      "main": [[ { "node": "Build Email HTML", "type": "main", "index": 0 } ]]
+    },
+    "Build Email HTML": {
+      "main": [[ { "node": "Send Email Report", "type": "main", "index": 0 } ]]
+    }
+  },
+
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "staticData": null,
+  "tags": [
+    { "id": "brand-tools", "name": "Brand Tools" },
+    { "id": "domain-research", "name": "Domain Research" }
+  ],
+  "versionId": "1.0.0"
+}
